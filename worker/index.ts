@@ -16,16 +16,33 @@ type DataRuang = {
   dibuat: number;
   fen: string;
   riwayat: string[];
+  waktuPutih?: number;
+  waktuHitam?: number;
+  jamAktif?: Warna | null;
+  jamMulai?: number | null;
+  pemenang?: Warna | null;
 };
 
 function dataPublik(data: DataRuang) {
+  const sekarang = Date.now();
+  const berjalan = data.jamAktif && data.jamMulai
+    ? Math.max(0, sekarang - data.jamMulai)
+    : 0;
+
   return {
     kode: data.kode,
     status: data.status,
     pemain: data.pemain.map(({ nama, warna }) => ({ nama, warna })),
     dibuat: data.dibuat,
     fen: data.fen,
-    riwayat: data.riwayat
+    riwayat: data.riwayat,
+    waktuPutih: Math.max(0, (data.waktuPutih ?? 600000) -
+      (data.jamAktif === "white" ? berjalan : 0)),
+    waktuHitam: Math.max(0, (data.waktuHitam ?? 600000) -
+      (data.jamAktif === "black" ? berjalan : 0)),
+    jamAktif: data.jamAktif ?? null,
+    jamMulai: data.jamMulai ?? null,
+    pemenang: data.pemenang ?? null
   };
 }
 
@@ -124,8 +141,14 @@ export class ChessRoom extends DurableObject {
 
       data.pemain.push({ nama, warna: "black", token });
       data.status = "playing";
+      data.waktuPutih = 600000;
+      data.waktuHitam = 600000;
+      data.jamAktif = "white";
+      data.jamMulai = Date.now();
+      data.pemenang = null;
 
       await this.ctx.storage.put("ruang", data);
+      await this.ctx.storage.setAlarm(data.jamMulai + data.waktuPutih);
 
       return Response.json({
         ok: true,
@@ -192,6 +215,44 @@ export class ChessRoom extends DurableObject {
     );
   }
 
+  async alarm(): Promise<void> {
+    const data = await this.ctx.storage.get<DataRuang>("ruang");
+    if (!data || data.status !== "playing" || !data.jamAktif || !data.jamMulai) {
+      return;
+    }
+
+    const sekarang = Date.now();
+    const berjalan = Math.max(0, sekarang - data.jamMulai);
+    const sisa = data.jamAktif === "white"
+      ? (data.waktuPutih ?? 600000) - berjalan
+      : (data.waktuHitam ?? 600000) - berjalan;
+
+    if (sisa > 0) {
+      await this.ctx.storage.setAlarm(sekarang + sisa);
+      return;
+    }
+
+    const kalah = data.jamAktif;
+    data.waktuPutih = data.jamAktif === "white" ? 0 : (data.waktuPutih ?? 600000);
+    data.waktuHitam = data.jamAktif === "black" ? 0 : (data.waktuHitam ?? 600000);
+    data.pemenang = kalah === "white" ? "black" : "white";
+    data.status = "finished";
+    data.jamAktif = null;
+    data.jamMulai = null;
+
+    await this.ctx.storage.put("ruang", data);
+    await this.ctx.storage.deleteAlarm();
+
+    const pembaruan = {
+      type: "state",
+      ruang: dataPublik(data)
+    };
+
+    for (const koneksi of this.ctx.getWebSockets()) {
+      kirim(koneksi, pembaruan);
+    }
+  }
+
   async webSocketMessage(
     ws: WebSocket,
     message: string | ArrayBuffer
@@ -241,6 +302,36 @@ export class ChessRoom extends DurableObject {
       return;
     }
 
+    const sekarang = Date.now();
+    const jamAktif = data.jamAktif ?? giliran;
+    const jamMulai = data.jamMulai ?? sekarang;
+    const berjalan = jamAktif === giliran
+      ? Math.max(0, sekarang - jamMulai)
+      : 0;
+
+    const sisaSebelumLangkah = giliran === "white"
+      ? (data.waktuPutih ?? 600000) - berjalan
+      : (data.waktuHitam ?? 600000) - berjalan;
+
+    if (sisaSebelumLangkah <= 0) {
+      if (giliran === "white") data.waktuPutih = 0;
+      else data.waktuHitam = 0;
+
+      data.status = "finished";
+      data.pemenang = giliran === "white" ? "black" : "white";
+      data.jamAktif = null;
+      data.jamMulai = null;
+
+      await this.ctx.storage.put("ruang", data);
+      await this.ctx.storage.deleteAlarm();
+
+      const pembaruan = { type: "state", ruang: dataPublik(data) };
+      for (const koneksi of this.ctx.getWebSockets()) {
+        kirim(koneksi, pembaruan);
+      }
+      return;
+    }
+
     try {
       game.move({
         from: pesan.from,
@@ -248,11 +339,32 @@ export class ChessRoom extends DurableObject {
         promotion: pesan.promotion || "q"
       });
 
+      if (giliran === "white") {
+        data.waktuPutih = Math.max(0, (data.waktuPutih ?? 600000) - berjalan);
+      } else {
+        data.waktuHitam = Math.max(0, (data.waktuHitam ?? 600000) - berjalan);
+      }
+
       data.fen = game.fen();
       data.riwayat = game.history();
 
       if (game.isGameOver()) {
         data.status = "finished";
+        data.jamAktif = null;
+        data.jamMulai = null;
+        data.pemenang = game.isCheckmate()
+          ? (game.turn() === "w" ? "black" : "white")
+          : null;
+        await this.ctx.storage.deleteAlarm();
+      } else {
+        data.jamAktif = game.turn() === "w" ? "white" : "black";
+        data.jamMulai = Date.now();
+
+        const waktuBerikutnya = data.jamAktif === "white"
+          ? (data.waktuPutih ?? 600000)
+          : (data.waktuHitam ?? 600000);
+
+        await this.ctx.storage.setAlarm(data.jamMulai + waktuBerikutnya);
       }
 
       await this.ctx.storage.put("ruang", data);

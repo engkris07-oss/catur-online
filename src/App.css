@@ -566,6 +566,36 @@ footer {
   letter-spacing: 0.7px;
 }
 
+.jam-pemain {
+  margin-left: auto;
+  min-width: 66px;
+  padding: 5px 9px;
+  border: 1px solid var(--garis);
+  border-radius: 7px;
+  background: var(--latar);
+  color: var(--terang);
+  font-family: monospace;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.jam-pemain.jam-aktif {
+  border-color: #8cae62;
+  background: #263b25;
+  color: #d9f99d;
+}
+
+@media (max-height: 620px) {
+  .jam-pemain {
+    min-width: 58px;
+    padding: 4px 7px;
+    font-size: 16px;
+  }
+}
+
 .wadah-papan {
   width: min(100%, 560px, calc(100svh - 220px));
   flex: 0 1 auto;

@@ -16,6 +16,11 @@ type Ruang = {
   dibuat: number
   fen: string
   riwayat: string[]
+  waktuPutih?: number
+  waktuHitam?: number
+  jamAktif?: Warna | null
+  jamMulai?: number | null
+  pemenang?: Warna | null
 }
 
 type ResponsApi = {
@@ -29,6 +34,13 @@ type SesiTersimpan = {
   kode: string
   token: string
   warna: Warna
+}
+
+function formatJamCatur(ms: number): string {
+  const detik = Math.ceil(Math.max(0, ms) / 1000)
+  const menit = Math.floor(detik / 60)
+  const sisaDetik = detik % 60
+  return `${menit}:${String(sisaDetik).padStart(2, '0')}`
 }
 
 function App() {
@@ -45,6 +57,17 @@ function App() {
   const [memuat, setMemuat] = useState(false)
   const socketRef = useRef<WebSocket | null>(null)
   const kunciSesi = 'catur-online-sesi'
+  const [waktuSekarang, setWaktuSekarang] = useState(Date.now())
+
+  useEffect(() => {
+    if (ruang?.status !== 'playing') return
+
+    const interval = window.setInterval(() => {
+      setWaktuSekarang(Date.now())
+    }, 250)
+
+    return () => window.clearInterval(interval)
+  }, [ruang?.status])
 
   const simpanSesi = (sesi: SesiTersimpan) => {
     try {
@@ -368,6 +391,19 @@ function App() {
     const pemainAtas = ruang.pemain.find((p) => p.warna === 'black')
     const pemainBawah = ruang.pemain.find((p) => p.warna === 'white')
 
+    const hitungSisaJam = (warna: Warna) => {
+      const dasar = warna === 'white'
+        ? (ruang.waktuPutih ?? 600000)
+        : (ruang.waktuHitam ?? 600000)
+
+      const berjalan =
+        ruang.jamAktif === warna && ruang.jamMulai
+          ? Math.max(0, waktuSekarang - ruang.jamMulai)
+          : 0
+
+      return Math.max(0, dasar - berjalan)
+    }
+
     return (
       <main className="halaman-pertandingan">
         <header className="header-pertandingan">
@@ -397,6 +433,9 @@ function App() {
               <strong>{pemainAtas?.nama || 'Menunggu lawan'}</strong>
               <small>HITAM · {warnaSaya === 'black' ? 'KAMU' : 'LAWAN'}</small>
             </div>
+            <span className={`jam-pemain ${ruang.jamAktif === 'black' && ruang.status === 'playing' ? 'jam-aktif' : ''}`}>
+              {formatJamCatur(hitungSisaJam('black'))}
+            </span>
           </div>
 
           <div className="wadah-papan">
@@ -414,6 +453,9 @@ function App() {
               <strong>{pemainBawah?.nama || 'Menunggu lawan'}</strong>
               <small>PUTIH · {warnaSaya === 'white' ? 'KAMU' : 'LAWAN'}</small>
             </div>
+            <span className={`jam-pemain ${ruang.jamAktif === 'white' && ruang.status === 'playing' ? 'jam-aktif' : ''}`}>
+              {formatJamCatur(hitungSisaJam('white'))}
+            </span>
           </div>
         </section>
 
