@@ -272,6 +272,45 @@ function App() {
     }
   }
 
+  const keluarRuang = async () => {
+    if (!ruang || !token || memuat) return;
+
+    setMemuat(true);
+    setPesan("Sedang keluar dari ruang...");
+
+    try {
+      const respons = await fetch(
+        `/api/rooms/${encodeURIComponent(ruang.kode)}/leave`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token })
+        }
+      );
+
+      const data = await respons.json() as ResponsApi;
+
+      if (!respons.ok || !data.ok) {
+        throw new Error(data.error || "Tidak dapat keluar dari ruang.");
+      }
+
+      socketRef.current?.close();
+      socketRef.current = null;
+
+      localStorage.removeItem(kunciSesi);
+      setTerhubung(false);
+      setRuang(null);
+      setToken("");
+      setWarnaSaya(null);
+      setFen("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
+      setPesan("Kamu sudah keluar. Slot pemain sekarang tersedia untuk pengganti.");
+    } catch (error) {
+      setPesan(error instanceof Error ? error.message : "Gagal keluar dari ruang.");
+    } finally {
+      setMemuat(false);
+    }
+  };
+
   const kodeRuangAktif = ruang?.kode
   const statusRuangAktif = ruang?.status
 
@@ -462,6 +501,14 @@ function App() {
         <footer className="footer-pertandingan">
           <span>CATUR KLASIK ONLINE</span>
           <span>{terhubung ? 'Permainan tersinkronisasi' : 'Koneksi sedang dipulihkan'}</span>
+          <button
+            type="button"
+            className="tombol-gabung"
+            onClick={() => void keluarRuang()}
+            disabled={memuat}
+          >
+            {memuat ? "Memproses..." : "Keluar dari permainan"}
+          </button>
         </footer>
       </main>
     )
@@ -558,6 +605,14 @@ function App() {
                 `${p.nama} (${p.warna === 'white' ? 'Putih' : 'Hitam'})`
               ).join(' · ')}
             </p>
+            <button
+              type="button"
+              className="tombol-gabung"
+              onClick={() => void keluarRuang()}
+              disabled={memuat}
+            >
+              {memuat ? "Memproses..." : "Keluar dari ruang"}
+            </button>
             {ruang.status === 'waiting' && (
               <button
                 type="button"

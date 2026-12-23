@@ -130,16 +130,23 @@ export class ChessRoom extends DurableObject {
         });
       }
 
-      if (data.status !== "waiting") {
+      if (data.status !== "waiting" || data.pemain.length >= 2) {
         return Response.json(
-          { ok: false, error: "Ruang sudah penuh." },
+          { ok: false, error: "Ruang sudah penuh atau belum tersedia." },
           { status: 409 }
         );
       }
 
       const token = crypto.randomUUID();
+      const warna: Warna = data.pemain.some(
+        (p) => p.warna === "white"
+      ) ? "black" : "white";
 
-      data.pemain.push({ nama, warna: "black", token });
+      data.pemain.push({ nama, warna, token });
+
+      const game = new Chess();
+      data.fen = game.fen();
+      data.riwayat = [];
       data.status = "playing";
       data.waktuPutih = 600000;
       data.waktuHitam = 600000;
@@ -153,7 +160,75 @@ export class ChessRoom extends DurableObject {
       return Response.json({
         ok: true,
         token,
-        warna: "black",
+        warna,
+        ruang: dataPublik(data)
+      });
+    }
+
+    if (url.pathname === "/leave" && request.method === "POST") {
+      if (!data) {
+        return Response.json(
+          { ok: false, error: "Ruang tidak ditemukan." },
+          { status: 404 }
+        );
+      }
+
+      const body = await request.json() as { token?: string };
+      const token = body.token;
+
+      const indeks = data.pemain.findIndex((p) => p.token === token);
+      if (!token || indeks < 0) {
+        return Response.json(
+          { ok: false, error: "Identitas pemain tidak sah." },
+          { status: 403 }
+        );
+      }
+
+      data.pemain.splice(indeks, 1);
+
+      // Hentikan koneksi milik pemain yang keluar.
+      for (const koneksi of this.ctx.getWebSockets()) {
+        const identitas = koneksi.deserializeAttachment() as {
+          token?: string;
+        } | null;
+
+        if (identitas?.token === token) {
+          try {
+            koneksi.close(1000, "Pemain keluar");
+          } catch {}
+        }
+      }
+
+      await this.ctx.storage.deleteAlarm();
+
+      if (data.pemain.length === 0) {
+        await this.ctx.storage.delete("ruang");
+        return Response.json({ ok: true, kosong: true });
+      }
+
+      // Pemain tersisa menunggu pengganti.
+      data.status = "waiting";
+      data.fen = new Chess().fen();
+      data.riwayat = [];
+      data.waktuPutih = 600000;
+      data.waktuHitam = 600000;
+      data.jamAktif = null;
+      data.jamMulai = null;
+      data.pemenang = null;
+
+      await this.ctx.storage.put("ruang", data);
+
+      const pembaruan = {
+        type: "state",
+        ruang: dataPublik(data)
+      };
+
+      for (const koneksi of this.ctx.getWebSockets()) {
+        kirim(koneksi, pembaruan);
+      }
+
+      return Response.json({
+        ok: true,
         ruang: dataPublik(data)
       });
     }
@@ -447,7 +522,7 @@ export default {
     }
 
     const cocok = url.pathname.match(
-      /^\/api\/rooms\/([A-Z0-9]+)\/(join|status|ws)$/
+      /^\/api\/rooms\/([A-Z0-9]+)\/(join|leave|status|ws)$/
     );
 
     if (cocok) {
@@ -458,6 +533,16 @@ export default {
 
       if (aksi === "status") {
         return room.fetch("https://room.internal/status");
+      }
+
+      if (aksi === "leave") {
+        return room.fetch(
+          new Request("https://room.internal/leave", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: await request.text()
+          })
+        );
       }
 
       if (aksi === "ws") {
