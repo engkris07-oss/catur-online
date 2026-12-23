@@ -21,6 +21,8 @@ type DataRuang = {
   jamAktif?: Warna | null;
   jamMulai?: number | null;
   pemenang?: Warna | null;
+  alasanSelesai?: "skakmat" | "seri" | "waktu";
+  rematchSetuju?: Warna[];
 };
 
 function dataPublik(data: DataRuang) {
@@ -42,7 +44,9 @@ function dataPublik(data: DataRuang) {
       (data.jamAktif === "black" ? berjalan : 0)),
     jamAktif: data.jamAktif ?? null,
     jamMulai: data.jamMulai ?? null,
-    pemenang: data.pemenang ?? null
+    pemenang: data.pemenang ?? null,
+    alasanSelesai: data.alasanSelesai ?? null,
+    rematchSetuju: data.rematchSetuju ?? []
   };
 }
 
@@ -153,6 +157,8 @@ export class ChessRoom extends DurableObject {
       data.jamAktif = "white";
       data.jamMulai = Date.now();
       data.pemenang = null;
+      data.alasanSelesai = undefined;
+      data.rematchSetuju = [];
 
       await this.ctx.storage.put("ruang", data);
       await this.ctx.storage.setAlarm(data.jamMulai + data.waktuPutih);
@@ -161,6 +167,54 @@ export class ChessRoom extends DurableObject {
         ok: true,
         token,
         warna,
+        ruang: dataPublik(data)
+      });
+    }
+
+    if (url.pathname === "/rematch" && request.method === "POST") {
+      if (!data || data.status !== "finished") {
+        return Response.json(
+          { ok: false, error: "Pertandingan belum selesai atau ruang tidak tersedia." },
+          { status: 409 }
+        );
+      }
+
+      const body = await request.json() as { token?: string };
+      const pemain = data.pemain.find((p) => p.token === body.token);
+
+      if (!pemain || data.pemain.length !== 2) {
+        return Response.json(
+          { ok: false, error: "Identitas pemain tidak sah." },
+          { status: 403 }
+        );
+      }
+
+      const setuju = new Set(data.rematchSetuju ?? []);
+      setuju.add(pemain.warna);
+      data.rematchSetuju = Array.from(setuju);
+
+      if (data.rematchSetuju.includes("white") &&
+          data.rematchSetuju.includes("black")) {
+        const game = new Chess();
+        data.fen = game.fen();
+        data.riwayat = [];
+        data.status = "playing";
+        data.waktuPutih = 600000;
+        data.waktuHitam = 600000;
+        data.jamAktif = "white";
+        data.jamMulai = Date.now();
+        data.pemenang = null;
+        data.alasanSelesai = undefined;
+        data.rematchSetuju = [];
+
+        await this.ctx.storage.setAlarm(data.jamMulai + data.waktuPutih);
+      }
+
+      await this.ctx.storage.put("ruang", data);
+
+      return Response.json({
+        ok: true,
+        mulaiUlang: data.status === "playing",
         ruang: dataPublik(data)
       });
     }
@@ -215,6 +269,8 @@ export class ChessRoom extends DurableObject {
       data.jamAktif = null;
       data.jamMulai = null;
       data.pemenang = null;
+      data.alasanSelesai = undefined;
+      data.rematchSetuju = [];
 
       await this.ctx.storage.put("ruang", data);
 
@@ -311,6 +367,8 @@ export class ChessRoom extends DurableObject {
     data.waktuPutih = data.jamAktif === "white" ? 0 : (data.waktuPutih ?? 600000);
     data.waktuHitam = data.jamAktif === "black" ? 0 : (data.waktuHitam ?? 600000);
     data.pemenang = kalah === "white" ? "black" : "white";
+    data.alasanSelesai = "waktu";
+    data.rematchSetuju = [];
     data.status = "finished";
     data.jamAktif = null;
     data.jamMulai = null;
@@ -394,6 +452,8 @@ export class ChessRoom extends DurableObject {
 
       data.status = "finished";
       data.pemenang = giliran === "white" ? "black" : "white";
+      data.alasanSelesai = "waktu";
+      data.rematchSetuju = [];
       data.jamAktif = null;
       data.jamMulai = null;
 
@@ -430,6 +490,8 @@ export class ChessRoom extends DurableObject {
         data.pemenang = game.isCheckmate()
           ? (game.turn() === "w" ? "black" : "white")
           : null;
+        data.alasanSelesai = game.isCheckmate() ? "skakmat" : "seri";
+        data.rematchSetuju = [];
         await this.ctx.storage.deleteAlarm();
       } else {
         data.jamAktif = game.turn() === "w" ? "white" : "black";
@@ -522,7 +584,7 @@ export default {
     }
 
     const cocok = url.pathname.match(
-      /^\/api\/rooms\/([A-Z0-9]+)\/(join|leave|status|ws)$/
+      /^\/api\/rooms\/([A-Z0-9]+)\/(join|leave|status|ws|rematch)$/
     );
 
     if (cocok) {
@@ -533,6 +595,16 @@ export default {
 
       if (aksi === "status") {
         return room.fetch("https://room.internal/status");
+      }
+
+      if (aksi === "rematch") {
+        return room.fetch(
+          new Request("https://room.internal/rematch", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: await request.text()
+          })
+        );
       }
 
       if (aksi === "leave") {

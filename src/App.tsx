@@ -21,6 +21,8 @@ type Ruang = {
   jamAktif?: Warna | null
   jamMulai?: number | null
   pemenang?: Warna | null
+  alasanSelesai?: 'skakmat' | 'seri' | 'waktu' | null
+  rematchSetuju?: Warna[]
 }
 
 type ResponsApi = {
@@ -272,6 +274,44 @@ function App() {
     }
   }
 
+  const ulangPermainan = async () => {
+    if (!ruang || !token || !warnaSaya || memuat) return
+    if (ruang.rematchSetuju?.includes(warnaSaya)) return
+
+    setMemuat(true)
+    setPesan('Mengirim persetujuan untuk bermain ulang...')
+
+    try {
+      const respons = await fetch(
+        `/api/rooms/${encodeURIComponent(ruang.kode)}/rematch`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token })
+        }
+      )
+
+      const data = await respons.json() as ResponsApi & { mulaiUlang?: boolean }
+
+      if (!respons.ok || !data.ok || !data.ruang) {
+        throw new Error(data.error || 'Persetujuan rematch gagal dikirim.')
+      }
+
+      setRuang(data.ruang)
+      setFen(data.ruang.fen)
+      setWaktuSekarang(Date.now())
+      setPesan(
+        data.mulaiUlang
+          ? 'Kedua pemain setuju. Pertandingan baru dimulai!'
+          : 'Persetujuan terkirim. Menunggu lawan menyetujui...'
+      )
+    } catch (error) {
+      setPesan(error instanceof Error ? error.message : 'Tidak dapat menghubungi server.')
+    } finally {
+      setMemuat(false)
+    }
+  }
+
   const keluarRuang = async () => {
     if (!ruang || !token || memuat) return;
 
@@ -315,7 +355,10 @@ function App() {
   const statusRuangAktif = ruang?.status
 
   useEffect(() => {
-    if (!kodeRuangAktif || statusRuangAktif !== 'waiting') return
+    if (
+      !kodeRuangAktif ||
+      (statusRuangAktif !== 'waiting' && statusRuangAktif !== 'finished')
+    ) return
 
     let aktif = true
 
@@ -331,7 +374,7 @@ function App() {
           setFen(data.ruang.fen)
 
           if (data.ruang.status === 'playing') {
-            setPesan('Lawan sudah bergabung! Menghubungkan papan...')
+            setPesan('Pertandingan berlangsung. Menghubungkan papan...')
           }
         }
       } catch {
@@ -430,6 +473,14 @@ function App() {
     const pemainAtas = ruang.pemain.find((p) => p.warna === 'black')
     const pemainBawah = ruang.pemain.find((p) => p.warna === 'white')
 
+    const pemainPemenang = ruang.pemenang
+      ? ruang.pemain.find((p) => p.warna === ruang.pemenang)
+      : undefined
+    const sudahSetujuSaya = !!warnaSaya &&
+      !!ruang.rematchSetuju?.includes(warnaSaya)
+    const warnaLawan: Warna = warnaSaya === 'white' ? 'black' : 'white'
+    const sudahSetujuLawan = !!ruang.rematchSetuju?.includes(warnaLawan)
+
     const hitungSisaJam = (warna: Warna) => {
       const dasar = warna === 'white'
         ? (ruang.waktuPutih ?? 600000)
@@ -497,6 +548,39 @@ function App() {
             </span>
           </div>
         </section>
+
+        {ruang.status === 'finished' && (
+          <section className="hasil-pertandingan" aria-live="polite">
+            <strong className="judul-hasil">
+              {ruang.pemenang
+                ? ruang.pemenang === warnaSaya ? 'KAMU MENANG!' : 'KAMU KALAH'
+                : 'PERTANDINGAN SERI'}
+            </strong>
+            <p>
+              {ruang.pemenang
+                ? `${pemainPemenang?.nama || 'Pemenang'} menang${ruang.alasanSelesai === 'waktu' ? ' karena waktu lawan habis.' : ' dengan skakmat.'}`
+                : 'Tidak ada pemenang dalam pertandingan ini.'}
+            </p>
+            <button
+              type="button"
+              className="tombol-ulang"
+              onClick={() => void ulangPermainan()}
+              disabled={memuat || sudahSetujuSaya}
+            >
+              {memuat
+                ? 'Memproses...'
+                : sudahSetujuSaya
+                  ? 'Menunggu persetujuan lawan...'
+                  : '↻ Ulang Permainan'}
+            </button>
+            {sudahSetujuLawan && !sudahSetujuSaya && (
+              <small>Lawan sudah setuju bermain ulang.</small>
+            )}
+            {sudahSetujuSaya && (
+              <small>Persetujuanmu sudah dikirim. Menunggu lawan.</small>
+            )}
+          </section>
+        )}
 
         <footer className="footer-pertandingan">
           <span>CATUR KLASIK ONLINE</span>
