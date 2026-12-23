@@ -25,6 +25,12 @@ type ResponsApi = {
   error?: string
 }
 
+type SesiTersimpan = {
+  kode: string
+  token: string
+  warna: Warna
+}
+
 function App() {
   const [nama, setNama] = useState('')
   const [kodeRuang, setKodeRuang] = useState('')
@@ -38,6 +44,94 @@ function App() {
   const [terhubung, setTerhubung] = useState(false)
   const [memuat, setMemuat] = useState(false)
   const socketRef = useRef<WebSocket | null>(null)
+  const kunciSesi = 'catur-online-sesi'
+
+  const simpanSesi = (sesi: SesiTersimpan) => {
+    try {
+      localStorage.setItem(kunciSesi, JSON.stringify(sesi))
+    } catch {
+      setPesan('Sesi tidak dapat disimpan di perangkat ini.')
+    }
+  }
+
+  useEffect(() => {
+    let aktif = true
+
+    const pulihkanSesi = async () => {
+      let sesi: SesiTersimpan
+
+      try {
+        const tersimpan = localStorage.getItem(kunciSesi)
+        if (!tersimpan) return
+
+        const data = JSON.parse(tersimpan) as Partial<SesiTersimpan>
+        if (
+          typeof data.kode !== 'string' ||
+          typeof data.token !== 'string' ||
+          (data.warna !== 'white' && data.warna !== 'black')
+        ) {
+          localStorage.removeItem(kunciSesi)
+          return
+        }
+
+        sesi = {
+          kode: data.kode,
+          token: data.token,
+          warna: data.warna
+        }
+      } catch {
+        return
+      }
+
+      try {
+        const respons = await fetch(
+          `/api/rooms/${encodeURIComponent(sesi.kode)}/status`
+        )
+
+        if (!aktif) return
+
+        if (respons.status === 404) {
+          localStorage.removeItem(kunciSesi)
+          setPesan('Ruang sebelumnya sudah tidak tersedia. Silakan buat atau gabung ruang baru.')
+          return
+        }
+
+        if (!respons.ok) {
+          setPesan('Belum dapat memulihkan ruang. Muat ulang halaman untuk mencoba lagi.')
+          return
+        }
+
+        const data = await respons.json() as ResponsApi
+        if (!data.ok || !data.ruang) {
+          setPesan('Data ruang sebelumnya tidak dapat dipulihkan.')
+          return
+        }
+
+        setRuang(data.ruang)
+        setKodeRuang(data.ruang.kode)
+        setToken(sesi.token)
+        setWarnaSaya(sesi.warna)
+        setFen(data.ruang.fen)
+
+        const pemainSaya = data.ruang.pemain.find(
+          (p) => p.warna === sesi.warna
+        )
+        if (pemainSaya) setNama(pemainSaya.nama)
+
+        setPesan('Berhasil memulihkan sesi pertandingan.')
+      } catch {
+        if (aktif) {
+          setPesan('Koneksi gagal saat memulihkan ruang. Sesi tetap tersimpan; coba muat ulang.')
+        }
+      }
+    }
+
+    void pulihkanSesi()
+
+    return () => {
+      aktif = false
+    }
+  }, [])
 
   const buatRuang = async () => {
     if (!nama.trim()) {
@@ -61,6 +155,11 @@ function App() {
         throw new Error(data.error || 'Ruang gagal dibuat.')
       }
 
+      simpanSesi({
+        kode: data.ruang.kode,
+        token: data.token,
+        warna: 'white'
+      })
       setRuang(data.ruang)
       setToken(data.token)
       setKodeRuang(data.ruang.kode)
@@ -90,28 +189,59 @@ function App() {
     setMemuat(true)
     setPesan('Sedang bergabung...')
 
+    setMemuat(true)
+    setPesan('Sedang bergabung...')
+
     try {
+      let sesiLama: SesiTersimpan | null = null
+      try {
+        const tersimpan = localStorage.getItem('catur-online-sesi')
+        if (tersimpan) {
+          const parsed = JSON.parse(tersimpan) as SesiTersimpan
+          if (parsed.kode === kode && parsed.token) {
+            sesiLama = parsed
+          }
+        }
+      } catch {
+        sesiLama = null
+      }
+
       const respons = await fetch(
         `/api/rooms/${encodeURIComponent(kode)}/join`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ nama: nama.trim() })
+          body: JSON.stringify({
+            nama: nama.trim(),
+            token: sesiLama?.token
+          })
         }
       )
 
-      const data = await respons.json() as ResponsApi
+      const data = await respons.json() as ResponsApi & { warna?: Warna }
 
       if (!respons.ok || !data.ok || !data.ruang || !data.token) {
         throw new Error(data.error || 'Tidak dapat bergabung ke ruang.')
       }
 
+      const warna = data.warna ||
+        (sesiLama?.token === data.token ? sesiLama.warna : 'black')
+
+      simpanSesi({
+        kode: data.ruang.kode,
+        token: data.token,
+        warna
+      })
       setRuang(data.ruang)
       setToken(data.token)
       setKodeRuang(data.ruang.kode)
-      setWarnaSaya('black')
+      setWarnaSaya(warna)
       setFen(data.ruang.fen)
-      setPesan('Berhasil bergabung! Kamu bermain sebagai Hitam.')
+      setPesan(
+        warna === 'white'
+          ? 'Berhasil masuk kembali! Kamu bermain sebagai Putih.'
+          : 'Berhasil bergabung! Kamu bermain sebagai Hitam.'
+      )
     } catch (error) {
       setPesan(error instanceof Error ? error.message : 'Tidak dapat menghubungi server.')
     } finally {
@@ -230,6 +360,71 @@ function App() {
     }))
   }
 
+  if (
+    ruang &&
+    (ruang.status === 'playing' || ruang.status === 'finished') &&
+    warnaSaya
+  ) {
+    const pemainAtas = ruang.pemain.find((p) => p.warna === 'black')
+    const pemainBawah = ruang.pemain.find((p) => p.warna === 'white')
+
+    return (
+      <main className="halaman-pertandingan">
+        <header className="header-pertandingan">
+          <div className="logo">
+            <span className="logo-icon">♞</span>
+            <span>Catur Klasik Online</span>
+          </div>
+          <span className="status-server">
+            <span className={`status-dot ${terhubung ? '' : 'terputus'}`} />
+            {ruang.status === 'finished'
+              ? 'Pertandingan selesai'
+              : terhubung ? 'Terhubung' : 'Menghubungkan...'}
+          </span>
+        </header>
+
+        <div className="info-pertandingan">
+          <span>RUANG {ruang.kode}</span>
+          <span>
+            Kamu bermain sebagai {warnaSaya === 'white' ? 'Putih' : 'Hitam'}
+          </span>
+        </div>
+
+        <section className="area-pertandingan">
+          <div className="pemain-pertandingan">
+            <span className="simbol-pemain hitam">♚</span>
+            <div className="identitas-pemain">
+              <strong>{pemainAtas?.nama || 'Menunggu lawan'}</strong>
+              <small>HITAM · {warnaSaya === 'black' ? 'KAMU' : 'LAWAN'}</small>
+            </div>
+          </div>
+
+          <div className="wadah-papan">
+            <ChessBoard
+              fen={fen}
+              warnaSaya={warnaSaya}
+              onMove={kirimLangkah}
+              terhubung={terhubung || ruang.status === 'finished'}
+            />
+          </div>
+
+          <div className="pemain-pertandingan">
+            <span className="simbol-pemain putih">♔</span>
+            <div className="identitas-pemain">
+              <strong>{pemainBawah?.nama || 'Menunggu lawan'}</strong>
+              <small>PUTIH · {warnaSaya === 'white' ? 'KAMU' : 'LAWAN'}</small>
+            </div>
+          </div>
+        </section>
+
+        <footer className="footer-pertandingan">
+          <span>CATUR KLASIK ONLINE</span>
+          <span>{terhubung ? 'Permainan tersinkronisasi' : 'Koneksi sedang dipulihkan'}</span>
+        </footer>
+      </main>
+    )
+  }
+
   return (
     <main className="halaman">
       <header className="header">
@@ -343,15 +538,6 @@ function App() {
           <p className="pesan" role="status">{pesan}</p>
         )}
       </section>
-
-      {ruang?.status === 'playing' && warnaSaya && (
-        <ChessBoard
-          fen={fen}
-          warnaSaya={warnaSaya}
-          onMove={kirimLangkah}
-          terhubung={terhubung}
-        />
-      )}
 
       <section className="info">
         <div className="info-item">

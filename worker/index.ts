@@ -89,20 +89,34 @@ export class ChessRoom extends DurableObject {
         );
       }
 
-      if (data.status !== "waiting") {
-        return Response.json(
-          { ok: false, error: "Ruang sudah penuh." },
-          { status: 409 }
-        );
-      }
-
-      const body = await request.json() as { nama?: string };
+      const body = await request.json() as { nama?: string; token?: string };
       const nama = body.nama?.trim();
 
       if (!nama) {
         return Response.json(
           { ok: false, error: "Nama pemain wajib diisi." },
           { status: 400 }
+        );
+      }
+
+      // Token yang cocok berarti pemain lama sedang masuk kembali.
+      const pemainLama = body.token
+        ? data.pemain.find((p) => p.token === body.token)
+        : undefined;
+
+      if (pemainLama) {
+        return Response.json({
+          ok: true,
+          token: pemainLama.token,
+          warna: pemainLama.warna,
+          ruang: dataPublik(data)
+        });
+      }
+
+      if (data.status !== "waiting") {
+        return Response.json(
+          { ok: false, error: "Ruang sudah penuh." },
+          { status: 409 }
         );
       }
 
@@ -116,6 +130,7 @@ export class ChessRoom extends DurableObject {
       return Response.json({
         ok: true,
         token,
+        warna: "black",
         ruang: dataPublik(data)
       });
     }
