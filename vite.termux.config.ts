@@ -6,7 +6,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/api": {
-        target: "https://catur-online.engkris07.workers.dev",
+        target: "https://catur-online1.engkris07.workers.dev",
         changeOrigin: true,
         secure: true,
         ws: true

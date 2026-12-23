@@ -10,7 +10,7 @@ import * as entrypoint from "./worker/index.ts" with {
 
 export default defineConfig({
   worker: defineWorker({
-    name: "catur-online",
+    name: "catur-online1",
     entrypoint,
     compatibilityDate: "2026-12-17",
     compatibilityFlags: ["enable_ctx_exports"],
