@@ -384,22 +384,20 @@ footer {
 .buah {
   position: relative;
   z-index: 1;
-  font-family: "DejaVu Sans", "Segoe UI Symbol", sans-serif;
-  font-size: clamp(23px, 8vw, 49px);
-  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: clamp(27px, 8vw, 49px);
+  height: clamp(27px, 8vw, 49px);
   user-select: none;
 }
 
-.buah.putih {
-  color: #fffdf2;
-  -webkit-text-fill-color: #fffdf2;
-  -webkit-text-stroke: 1px #242424;
-  text-shadow: 1px 2px 2px #242424, -0.5px -0.5px 1px #333;
-}
-
-.buah.hitam {
-  color: #20251e;
-  text-shadow: 0.5px 1px 1px #ffffff66;
+.gambar-bidak {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(1px 2px 1px #0005);
 }
 
 .label-kolom,
