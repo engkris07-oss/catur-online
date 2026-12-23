@@ -11,7 +11,7 @@ type Props = {
 }
 
 const bidak: Record<string, string> = {
-  wk: '♔', wq: '♕', wr: '♖', wb: '♗', wn: '♘', wp: '♙',
+  wk: '♚', wq: '♛', wr: '♜', wb: '♝', wn: '♞', wp: '♟',
   bk: '♚', bq: '♛', br: '♜', bb: '♝', bn: '♞', bp: '♟',
 }
 
