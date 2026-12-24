@@ -3,6 +3,86 @@ import { Chess } from "chess.js";
 
 type Warna = "white" | "black";
 
+type Env = {
+  OWNER_USERNAME: string;
+  OWNER_PASSWORD: string;
+  OWNER_SESSION_SECRET: string;
+};
+
+const encoder = new TextEncoder();
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function decodeBase64Url(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+  const hasil = new Uint8Array(new ArrayBuffer(binary.length));
+  for (let i = 0; i < binary.length; i++) {
+    hasil[i] = binary.charCodeAt(i);
+  }
+  return hasil;
+}
+
+async function kunciSesiPemilik(secret: string): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    "raw", encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false, ["sign", "verify"]
+  );
+}
+
+async function buatSesiPemilik(secret: string) {
+  const expiresAt = Date.now() + 12 * 60 * 60 * 1000;
+  const payload = encodeBase64Url(
+    encoder.encode(JSON.stringify({ exp: expiresAt }))
+  );
+  const key = await kunciSesiPemilik(secret);
+  const signature = await crypto.subtle.sign(
+    "HMAC", key, encoder.encode(payload)
+  );
+  return {
+    token: `${payload}.${encodeBase64Url(new Uint8Array(signature))}`,
+    expiresAt
+  };
+}
+
+async function sesiPemilikSah(
+  request: Request, secret: string
+): Promise<boolean> {
+  try {
+    const header = request.headers.get("Authorization") || "";
+    if (!header.startsWith("Bearer ")) return false;
+
+    const bagian = header.slice(7).split(".");
+    if (bagian.length !== 2) return false;
+
+    const payload = JSON.parse(
+      new TextDecoder().decode(decodeBase64Url(bagian[0]))
+    ) as { exp?: number };
+
+    if (typeof payload.exp !== "number" || payload.exp <= Date.now()) {
+      return false;
+    }
+
+    const key = await kunciSesiPemilik(secret);
+    const tandaTangan = decodeBase64Url(bagian[1]);
+    const dataPesan = encoder.encode(bagian[0]);
+
+    return crypto.subtle.verify(
+      "HMAC",
+      key,
+      tandaTangan.buffer as ArrayBuffer,
+      dataPesan.buffer as ArrayBuffer
+    );
+  } catch {
+    return false;
+  }
+}
+
 type Pemain = {
   nama: string;
   warna: Warna;
@@ -23,6 +103,7 @@ type DataRuang = {
   pemenang?: Warna | null;
   alasanSelesai?: "skakmat" | "seri" | "waktu";
   rematchSetuju?: Warna[];
+  linkAktif?: boolean;
 };
 
 function dataPublik(data: DataRuang) {
@@ -46,7 +127,8 @@ function dataPublik(data: DataRuang) {
     jamMulai: data.jamMulai ?? null,
     pemenang: data.pemenang ?? null,
     alasanSelesai: data.alasanSelesai ?? null,
-    rematchSetuju: data.rematchSetuju ?? []
+    rematchSetuju: data.rematchSetuju ?? [],
+    linkAktif: data.linkAktif !== false
   };
 }
 
@@ -90,7 +172,8 @@ export class ChessRoom extends DurableObject {
         pemain: [{ nama, warna: "white", token }],
         dibuat: Date.now(),
         fen: game.fen(),
-        riwayat: []
+        riwayat: [],
+        linkAktif: true
       };
 
       await this.ctx.storage.put("ruang", ruang);
@@ -132,6 +215,13 @@ export class ChessRoom extends DurableObject {
           warna: pemainLama.warna,
           ruang: dataPublik(data)
         });
+      }
+
+      if (data.linkAktif === false) {
+        return Response.json(
+          { ok: false, error: "Link ruang ini sedang dinonaktifkan oleh pemilik." },
+          { status: 403 }
+        );
       }
 
       if (data.status !== "waiting" || data.pemain.length >= 2) {
@@ -287,6 +377,34 @@ export class ChessRoom extends DurableObject {
         ok: true,
         ruang: dataPublik(data)
       });
+    }
+
+    if (
+      url.pathname === "/owner-link" &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      if (!data) {
+        return Response.json(
+          { ok: false, error: "Ruang tidak ditemukan." },
+          { status: 404 }
+        );
+      }
+
+      if (request.method === "POST") {
+        const body = await request.json() as { aktif?: boolean };
+
+        if (typeof body.aktif !== "boolean") {
+          return Response.json(
+            { ok: false, error: "Status link tidak valid." },
+            { status: 400 }
+          );
+        }
+
+        data.linkAktif = body.aktif;
+        await this.ctx.storage.put("ruang", data);
+      }
+
+      return Response.json({ ok: true, ruang: dataPublik(data) });
     }
 
     if (url.pathname === "/status") {
@@ -545,10 +663,76 @@ type NamespaceRoom = {
 export default {
   async fetch(
     request: Request,
-    _env: unknown,
+    env: Env,
     ctx: { exports: Record<string, unknown> }
   ): Promise<Response> {
     const url = new URL(request.url);
+
+    if (url.pathname === "/api/owner/login" && request.method === "POST") {
+      if (
+        !env.OWNER_USERNAME ||
+        !env.OWNER_PASSWORD ||
+        !env.OWNER_SESSION_SECRET
+      ) {
+        return Response.json(
+          { ok: false, error: "Akun pemilik belum dikonfigurasi di Cloudflare." },
+          { status: 503 }
+        );
+      }
+
+      const body = await request.json() as {
+        username?: string;
+        password?: string;
+      };
+
+      if (
+        body.username !== env.OWNER_USERNAME ||
+        body.password !== env.OWNER_PASSWORD
+      ) {
+        return Response.json(
+          { ok: false, error: "Username atau password pemilik salah." },
+          { status: 401 }
+        );
+      }
+
+      return Response.json({
+        ok: true,
+        ...await buatSesiPemilik(env.OWNER_SESSION_SECRET)
+      });
+    }
+
+    const kelolaLink = url.pathname.match(
+      /^\/api\/owner\/rooms\/([A-Z0-9]+)\/link$/
+    );
+
+    if (
+      kelolaLink &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      if (
+        !env.OWNER_SESSION_SECRET ||
+        !(await sesiPemilikSah(request, env.OWNER_SESSION_SECRET))
+      ) {
+        return Response.json(
+          { ok: false, error: "Akses pemilik ditolak. Silakan login kembali." },
+          { status: 401 }
+        );
+      }
+
+      const kode = kelolaLink[1];
+      const namespace = ctx.exports.ChessRoom as NamespaceRoom;
+      const room = namespace.get(namespace.idFromName(kode));
+
+      if (request.method === "GET") {
+        return room.fetch("https://room.internal/owner-link");
+      }
+
+      return room.fetch(new Request("https://room.internal/owner-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: await request.text()
+      }));
+    }
 
     if (url.pathname === "/api/health") {
       return Response.json({

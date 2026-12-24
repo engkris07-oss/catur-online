@@ -23,6 +23,7 @@ type Ruang = {
   pemenang?: Warna | null
   alasanSelesai?: 'skakmat' | 'seri' | 'waktu' | null
   rematchSetuju?: Warna[]
+  linkAktif?: boolean
 }
 
 type ResponsApi = {
@@ -60,6 +61,20 @@ function App() {
   const socketRef = useRef<WebSocket | null>(null)
   const kunciSesi = 'catur-online-sesi'
   const [waktuSekarang, setWaktuSekarang] = useState(Date.now())
+
+  const [pemilikToken, setPemilikToken] = useState(() => {
+    try {
+      return sessionStorage.getItem('catur-owner-session') || ''
+    } catch {
+      return ''
+    }
+  })
+  const [usernamePemilik, setUsernamePemilik] = useState('')
+  const [passwordPemilik, setPasswordPemilik] = useState('')
+  const [kodeKelola, setKodeKelola] = useState('')
+  const [linkKelola, setLinkKelola] = useState<boolean | null>(null)
+  const [pesanPemilik, setPesanPemilik] = useState('')
+  const [memuatPemilik, setMemuatPemilik] = useState(false)
 
   useEffect(() => {
     if (ruang?.status !== 'playing') return
@@ -350,6 +365,164 @@ function App() {
       setMemuat(false);
     }
   };
+
+  const loginPemilik = async () => {
+    if (!usernamePemilik.trim() || !passwordPemilik) {
+      setPesanPemilik('Masukkan username dan kata sandi.')
+      return
+    }
+
+    setMemuatPemilik(true)
+    setPesanPemilik('Memeriksa akun pemilik...')
+
+    try {
+      const respons = await fetch('/api/owner/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: usernamePemilik.trim(),
+          password: passwordPemilik
+        })
+      })
+
+      const data = await respons.json() as {
+        ok?: boolean
+        token?: string
+        error?: string
+      }
+
+      if (!respons.ok || !data.ok || !data.token) {
+        throw new Error(data.error || 'Login pemilik gagal.')
+      }
+
+      sessionStorage.setItem('catur-owner-session', data.token)
+      setPemilikToken(data.token)
+      setPasswordPemilik('')
+      setPesanPemilik('Login berhasil. Masukkan kode ruang yang ingin dikelola.')
+    } catch (error) {
+      setPesanPemilik(
+        error instanceof Error ? error.message : 'Tidak dapat menghubungi server.'
+      )
+    } finally {
+      setMemuatPemilik(false)
+    }
+  }
+
+  const periksaLinkRuang = async () => {
+    const kode = kodeKelola.trim().toUpperCase()
+
+    if (!kode) {
+      setPesanPemilik('Masukkan kode ruang terlebih dahulu.')
+      return
+    }
+
+    setKodeKelola(kode)
+    setMemuatPemilik(true)
+    setPesanPemilik('Memeriksa ruang...')
+
+    try {
+      const respons = await fetch(
+        `/api/owner/rooms/${encodeURIComponent(kode)}/link`,
+        {
+          headers: { Authorization: `Bearer ${pemilikToken}` }
+        }
+      )
+
+      const data = await respons.json() as {
+        ok?: boolean
+        ruang?: Ruang
+        error?: string
+      }
+
+      if (respons.status === 401) {
+        sessionStorage.removeItem('catur-owner-session')
+        setPemilikToken('')
+        setLinkKelola(null)
+        throw new Error('Sesi pemilik berakhir. Silakan login kembali.')
+      }
+
+      if (!respons.ok || !data.ok || !data.ruang) {
+        throw new Error(data.error || 'Ruang tidak ditemukan.')
+      }
+
+      setLinkKelola(data.ruang.linkAktif !== false)
+      setPesanPemilik(`Ruang ${kode} berhasil ditemukan.`)
+    } catch (error) {
+      setLinkKelola(null)
+      setPesanPemilik(
+        error instanceof Error ? error.message : 'Tidak dapat menghubungi server.'
+      )
+    } finally {
+      setMemuatPemilik(false)
+    }
+  }
+
+  const ubahStatusLink = async () => {
+    if (!pemilikToken || linkKelola === null || !kodeKelola.trim()) return
+
+    const aktifBaru = !linkKelola
+    setMemuatPemilik(true)
+    setPesanPemilik('Menyimpan pengaturan link...')
+
+    try {
+      const respons = await fetch(
+        `/api/owner/rooms/${encodeURIComponent(kodeKelola.trim())}/link`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${pemilikToken}`
+          },
+          body: JSON.stringify({ aktif: aktifBaru })
+        }
+      )
+
+      const data = await respons.json() as {
+        ok?: boolean
+        ruang?: Ruang
+        error?: string
+      }
+
+      if (respons.status === 401) {
+        sessionStorage.removeItem('catur-owner-session')
+        setPemilikToken('')
+        setLinkKelola(null)
+        throw new Error('Sesi pemilik berakhir. Silakan login kembali.')
+      }
+
+      if (!respons.ok || !data.ok || !data.ruang) {
+        throw new Error(data.error || 'Pengaturan link gagal disimpan.')
+      }
+
+      setLinkKelola(data.ruang.linkAktif !== false)
+      setPesanPemilik(
+        aktifBaru
+          ? 'Link ruang berhasil diaktifkan.'
+          : 'Link ruang berhasil dinonaktifkan.'
+      )
+    } catch (error) {
+      setPesanPemilik(
+        error instanceof Error ? error.message : 'Tidak dapat menghubungi server.'
+      )
+    } finally {
+      setMemuatPemilik(false)
+    }
+  }
+
+  const logoutPemilik = () => {
+    try {
+      sessionStorage.removeItem('catur-owner-session')
+    } catch {
+      // Sesi lokal mungkin tidak tersedia.
+    }
+
+    setPemilikToken('')
+    setUsernamePemilik('')
+    setPasswordPemilik('')
+    setKodeKelola('')
+    setLinkKelola(null)
+    setPesanPemilik('Kamu sudah logout dari akun pemilik.')
+  }
 
   const kodeRuangAktif = ruang?.kode
   const statusRuangAktif = ruang?.status
@@ -717,6 +890,114 @@ function App() {
 
         {!ruang && pesan && (
           <p className="pesan" role="status">{pesan}</p>
+        )}
+      </section>
+
+      <section className="panel panel-pemilik">
+        <div className="panel-heading">
+          <h2>Pemilik Utama</h2>
+          <p>Pengaturan akses link ruang pertandingan.</p>
+        </div>
+
+        {!pemilikToken ? (
+          <>
+            <label htmlFor="username-pemilik">Username pemilik</label>
+            <input
+              id="username-pemilik"
+              type="text"
+              autoComplete="username"
+              placeholder="Username"
+              value={usernamePemilik}
+              disabled={memuatPemilik}
+              onChange={(e) => setUsernamePemilik(e.target.value)}
+            />
+
+            <label htmlFor="password-pemilik">Kata sandi</label>
+            <input
+              id="password-pemilik"
+              type="password"
+              autoComplete="current-password"
+              placeholder="Kata sandi"
+              value={passwordPemilik}
+              disabled={memuatPemilik}
+              onChange={(e) => setPasswordPemilik(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void loginPemilik()
+              }}
+            />
+
+            <button
+              type="button"
+              className="tombol-buat"
+              onClick={() => void loginPemilik()}
+              disabled={memuatPemilik}
+            >
+              {memuatPemilik ? 'Memproses...' : 'Login Pemilik'}
+            </button>
+          </>
+        ) : (
+          <>
+            <p className="pemilik-info">Login sebagai Pemilik Utama</p>
+
+            <label htmlFor="kode-kelola">Kode ruang yang dikelola</label>
+            <div className="gabung">
+              <input
+                id="kode-kelola"
+                type="text"
+                placeholder="Masukkan kode ruang"
+                value={kodeKelola}
+                maxLength={12}
+                disabled={memuatPemilik}
+                onChange={(e) => {
+                  setKodeKelola(e.target.value.toUpperCase())
+                  setLinkKelola(null)
+                  setPesanPemilik('')
+                }}
+              />
+              <button
+                type="button"
+                className="tombol-gabung"
+                onClick={() => void periksaLinkRuang()}
+                disabled={memuatPemilik}
+              >
+                Periksa
+              </button>
+            </div>
+
+            {linkKelola !== null && (
+              <div className="status-link-pemilik">
+                <p>
+                  Status link:{' '}
+                  <strong>{linkKelola ? 'AKTIF' : 'NONAKTIF'}</strong>
+                </p>
+                <button
+                  type="button"
+                  className="tombol-buat"
+                  onClick={() => void ubahStatusLink()}
+                  disabled={memuatPemilik}
+                >
+                  {memuatPemilik
+                    ? 'Menyimpan...'
+                    : linkKelola
+                      ? 'Nonaktifkan Link'
+                      : 'Aktifkan Link'}
+                </button>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="tombol-gabung"
+              onClick={logoutPemilik}
+              disabled={memuatPemilik}
+            >
+              Logout Pemilik
+            </button>
+          </>
+        )}
+
+        {pesanPemilik && (
+          <p className="pesan-pemilik" role="status">{pesanPemilik}</p>
         )}
       </section>
 

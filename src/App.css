@@ -747,3 +747,61 @@ footer {
   color: var(--redup);
   font-size: 10px;
 }
+
+
+/* Panel pengelolaan Pemilik Utama */
+.panel-pemilik {
+  margin-top: 22px;
+  border: 1px solid var(--garis);
+}
+
+.panel-pemilik .panel-heading {
+  margin-bottom: 16px;
+}
+
+.panel-pemilik > label {
+  display: block;
+  margin: 12px 0 6px;
+}
+
+.panel-pemilik > input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.panel-pemilik > button {
+  margin-top: 12px;
+}
+
+.pemilik-info,
+.pesan-pemilik {
+  color: var(--redup);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.status-link-pemilik {
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid var(--garis);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.status-link-pemilik p {
+  margin: 0 0 10px;
+  color: var(--redup);
+  font-size: 13px;
+}
+
+.status-link-pemilik strong {
+  color: var(--terang);
+}
+
+.status-link-pemilik button {
+  width: 100%;
+}
+
+.pesan-pemilik {
+  margin: 12px 0 0;
+}
