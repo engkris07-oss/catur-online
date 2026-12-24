@@ -76,6 +76,52 @@ function App() {
   const [pesanPemilik, setPesanPemilik] = useState('')
   const [memuatPemilik, setMemuatPemilik] = useState(false)
 
+const [pembuatanRuangAktif, setPembuatanRuangAktif] = useState<boolean | null>(null)
+
+useEffect(() => {
+  if (!pemilikToken) {
+    setPembuatanRuangAktif(null)
+    return
+  }
+
+  let dibatalkan = false
+
+  const muatPengaturan = async () => {
+    try {
+      const response = await fetch("/api/owner/settings/room-creation", {
+        headers: { Authorization: `Bearer ${pemilikToken}` }
+      })
+      const data = await response.json() as {
+        ok?: boolean
+        aktif?: boolean
+        error?: string
+      }
+
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Gagal membaca pengaturan global.")
+      }
+
+      if (!dibatalkan) {
+        setPembuatanRuangAktif(data.aktif !== false)
+      }
+    } catch (error) {
+      if (!dibatalkan) {
+        setPembuatanRuangAktif(null)
+        setPesanPemilik(
+          error instanceof Error ? error.message : "Gagal membaca pengaturan global."
+        )
+      }
+    }
+  }
+
+  void muatPengaturan()
+
+  return () => {
+    dibatalkan = true
+  }
+}, [pemilikToken])
+
+
   useEffect(() => {
     if (ruang?.status !== 'playing') return
 
@@ -509,7 +555,49 @@ function App() {
     }
   }
 
-  const logoutPemilik = () => {
+  const ubahStatusPembuatanRuang = async () => {
+  if (pembuatanRuangAktif === null) return
+
+  setMemuatPemilik(true)
+  setPesanPemilik("")
+
+  try {
+    const response = await fetch("/api/owner/settings/room-creation", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${pemilikToken}`
+      },
+      body: JSON.stringify({ aktif: !pembuatanRuangAktif })
+    })
+
+    const data = await response.json() as {
+      ok?: boolean
+      aktif?: boolean
+      error?: string
+    }
+
+    if (!response.ok || !data.ok) {
+      throw new Error(data.error || "Gagal menyimpan pengaturan.")
+    }
+
+    setPembuatanRuangAktif(data.aktif !== false)
+    setPesanPemilik(
+      data.aktif
+        ? "Pembuatan ruang baru berhasil diaktifkan."
+        : "Pembuatan ruang baru berhasil dinonaktifkan."
+    )
+  } catch (error) {
+    setPesanPemilik(
+      error instanceof Error ? error.message : "Gagal menyimpan pengaturan."
+    )
+  } finally {
+    setMemuatPemilik(false)
+  }
+}
+
+const logoutPemilik = () => {
+    setPembuatanRuangAktif(null)
     try {
       sessionStorage.removeItem('catur-owner-session')
     } catch {
@@ -944,6 +1032,32 @@ function App() {
         ) : (
           <>
             <p className="pemilik-info">Login sebagai Pemilik Utama</p>
+
+            <div className="status-link-pemilik">
+              <p>
+                Pembuatan ruang baru:{" "}
+                <strong>
+                  {pembuatanRuangAktif === null
+                    ? "MEMUAT..."
+                    : pembuatanRuangAktif
+                      ? "AKTIF"
+                      : "NONAKTIF"}
+                </strong>
+              </p>
+              <button
+                type="button"
+                className="tombol-buat"
+                onClick={() => void ubahStatusPembuatanRuang()}
+                disabled={memuatPemilik || pembuatanRuangAktif === null}
+              >
+                {memuatPemilik
+                  ? "Menyimpan..."
+                  : pembuatanRuangAktif
+                    ? "Nonaktifkan Pembuatan Ruang"
+                    : "Aktifkan Pembuatan Ruang"}
+              </button>
+            </div>
+
 
             <label htmlFor="kode-kelola">Kode ruang yang dikelola</label>
             <div className="gabung">

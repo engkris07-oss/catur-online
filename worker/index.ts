@@ -145,6 +145,34 @@ export class ChessRoom extends DurableObject {
     const url = new URL(request.url);
     const data = await this.ctx.storage.get<DataRuang>("ruang");
 
+    if (
+      url.pathname === "/owner-settings" &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      let pengaturan = await this.ctx.storage.get<{ aktif?: boolean }>(
+        "pengaturan-pemilik"
+      );
+
+      if (request.method === "POST") {
+        const body = await request.json() as { aktif?: boolean };
+
+        if (typeof body.aktif !== "boolean") {
+          return Response.json(
+            { ok: false, error: "Status pembuatan ruang tidak valid." },
+            { status: 400 }
+          );
+        }
+
+        pengaturan = { aktif: body.aktif };
+        await this.ctx.storage.put("pengaturan-pemilik", pengaturan);
+      }
+
+      return Response.json({
+        ok: true,
+        aktif: pengaturan?.aktif !== false
+      });
+    }
+
     if (url.pathname === "/create" && request.method === "POST") {
       if (data) {
         return Response.json(
@@ -742,7 +770,54 @@ export default {
       });
     }
 
+    if (
+      url.pathname === "/api/owner/settings/room-creation" &&
+      (request.method === "GET" || request.method === "POST")
+    ) {
+      if (!sesiPemilikSah(request, env.OWNER_SESSION_SECRET)) {
+        return Response.json(
+          { ok: false, error: "Sesi pemilik tidak sah atau sudah berakhir." },
+          { status: 401 }
+        );
+      }
+
+      const namespace = ctx.exports.ChessRoom as NamespaceRoom;
+      const id = namespace.idFromName("__owner_settings__");
+      const settingsRoom = namespace.get(id);
+
+      return settingsRoom.fetch(
+        new Request("https://room.internal/owner-settings", {
+          method: request.method,
+          headers: { "Content-Type": "application/json" },
+          body: request.method === "POST" ? await request.text() : undefined
+        })
+      );
+    }
+
     if (url.pathname === "/api/rooms" && request.method === "POST") {
+      const namespacePengaturan = ctx.exports.ChessRoom as NamespaceRoom;
+      const idPengaturan = namespacePengaturan.idFromName("__owner_settings__");
+      const ruangPengaturan = namespacePengaturan.get(idPengaturan);
+      const responsePengaturan = await ruangPengaturan.fetch(
+        new Request("https://room.internal/owner-settings", {
+          method: "GET"
+        })
+      );
+      const pengaturanGlobal = await responsePengaturan.json() as {
+        ok?: boolean;
+        aktif?: boolean;
+      };
+
+      if (pengaturanGlobal.aktif === false) {
+        return Response.json(
+          {
+            ok: false,
+            error: "Pembuatan ruang baru sedang dinonaktifkan oleh pemilik."
+          },
+          { status: 403 }
+        );
+      }
+
       const body = await request.json() as { nama?: string };
       const nama = body.nama?.trim();
 
