@@ -639,6 +639,7 @@ function App() {
   }
 
   if (
+    window.location.pathname !== '/pemilik' &&
     ruang &&
     (ruang.status === 'playing' || ruang.status === 'finished') &&
     warnaSaya
@@ -793,6 +794,8 @@ function App() {
         </p>
       </section>
 
+      {window.location.pathname !== '/pemilik' && (
+      <>
       <section className="panel">
         <div className="panel-heading">
           <h2>Mulai bermain</h2>
@@ -892,7 +895,10 @@ function App() {
           <p className="pesan" role="status">{pesan}</p>
         )}
       </section>
+      </>
+      )}
 
+      {window.location.pathname === '/pemilik' && (
       <section className="panel panel-pemilik">
         <div className="panel-heading">
           <h2>Pemilik Utama</h2>
@@ -1000,7 +1006,9 @@ function App() {
           <p className="pesan-pemilik" role="status">{pesanPemilik}</p>
         )}
       </section>
+      )}
 
+      {window.location.pathname !== '/pemilik' && (
       <section className="info">
         <div className="info-item">
           <span className="info-icon">⏱</span>
@@ -1015,11 +1023,18 @@ function App() {
           <div><strong>Lintas perangkat</strong><small>Bermain bersama teman</small></div>
         </div>
       </section>
+      )}
 
+      {window.location.pathname !== '/pemilik' && (
       <footer>
         <span>CATUR KLASIK ONLINE</span>
         <span>Strategi dimulai dari langkah pertama.</span>
       </footer>
+      )}
+
+      {window.location.pathname === '/pemilik' && (
+        <footer><span>CATUR KLASIK ONLINE · HALAMAN PEMILIK</span></footer>
+      )}
     </main>
   )
 }
