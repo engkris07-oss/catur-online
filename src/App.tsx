@@ -75,6 +75,17 @@ function App() {
   const [linkKelola, setLinkKelola] = useState<boolean | null>(null)
   const [pesanPemilik, setPesanPemilik] = useState('')
   const [memuatPemilik, setMemuatPemilik] = useState(false)
+  const [riwayatPertandingan, setRiwayatPertandingan] = useState<Array<{
+    id: string
+    kode: string
+    putih: string
+    hitam: string
+    pemenang: "white" | "black" | null
+    namaPemenang: string | null
+    alasanSelesai: string
+    selesaiPada: number
+  }>>([])
+  const [memuatRiwayat, setMemuatRiwayat] = useState(false)
 
 const [pembuatanRuangAktif, setPembuatanRuangAktif] = useState<boolean | null>(null)
 
@@ -596,8 +607,57 @@ useEffect(() => {
   }
 }
 
+  const muatRiwayatPertandingan = async () => {
+    if (!pemilikToken) return
+
+    setMemuatRiwayat(true)
+
+    try {
+      const response = await fetch("/api/owner/matches", {
+        headers: { Authorization: `Bearer ${pemilikToken}` }
+      })
+
+      const data = await response.json() as {
+        ok?: boolean
+        riwayat?: typeof riwayatPertandingan
+        error?: string
+      }
+
+      if (response.status === 401) {
+        sessionStorage.removeItem("catur-owner-session")
+        setPemilikToken("")
+        setRiwayatPertandingan([])
+        throw new Error("Sesi pemilik berakhir. Silakan login kembali.")
+      }
+
+      if (!response.ok || !data.ok) {
+        throw new Error(data.error || "Gagal memuat riwayat pertandingan.")
+      }
+
+      setRiwayatPertandingan(data.riwayat ?? [])
+    } catch (error) {
+      setPesanPemilik(
+        error instanceof Error
+          ? error.message
+          : "Tidak dapat memuat riwayat pertandingan."
+      )
+    } finally {
+      setMemuatRiwayat(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!pemilikToken) {
+      setRiwayatPertandingan([])
+      return
+    }
+
+    void muatRiwayatPertandingan()
+  }, [pemilikToken])
+
 const logoutPemilik = () => {
     setPembuatanRuangAktif(null)
+    setRiwayatPertandingan([])
     try {
       sessionStorage.removeItem('catur-owner-session')
     } catch {
@@ -1058,6 +1118,55 @@ const logoutPemilik = () => {
               </button>
             </div>
 
+
+            <div className="status-link-pemilik">
+              <h3>Riwayat Pertandingan</h3>
+
+              <button
+                type="button"
+                className="tombol-gabung"
+                onClick={() => void muatRiwayatPertandingan()}
+                disabled={memuatRiwayat}
+              >
+                {memuatRiwayat ? "Memuat..." : "Muat Ulang Riwayat"}
+              </button>
+
+              {riwayatPertandingan.length === 0 ? (
+                <p>Belum ada hasil pertandingan tersimpan.</p>
+              ) : (
+                <div className="daftar-riwayat-pertandingan">
+                  {riwayatPertandingan.map((hasil) => (
+                    <div
+                      key={hasil.id}
+                      className="item-riwayat-pertandingan"
+                    >
+                      <p><strong>Ruang {hasil.kode}</strong></p>
+                      <p>Putih: {hasil.putih}</p>
+                      <p>Hitam: {hasil.hitam}</p>
+                      <p>
+                        Hasil:{" "}
+                        <strong>
+                          {hasil.pemenang === null
+                            ? "Seri"
+                            : `${hasil.namaPemenang} menang`}
+                        </strong>
+                      </p>
+                      <p>
+                        Alasan:{" "}
+                        {hasil.alasanSelesai === "skakmat"
+                          ? "Skakmat"
+                          : hasil.alasanSelesai === "waktu"
+                            ? "Waktu habis"
+                            : "Seri"}
+                      </p>
+                      <p>
+                        {new Date(hasil.selesaiPada).toLocaleString("id-ID")}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <label htmlFor="kode-kelola">Kode ruang yang dikelola</label>
             <div className="gabung">

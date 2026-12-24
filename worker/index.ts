@@ -91,6 +91,7 @@ type Pemain = {
 
 type DataRuang = {
   kode: string;
+  idPertandingan?: string;
   status: "waiting" | "playing" | "finished";
   pemain: Pemain[];
   dibuat: number;
@@ -141,9 +142,103 @@ function kirim(ws: WebSocket, data: unknown) {
 }
 
 export class ChessRoom extends DurableObject {
+  private async simpanHasilPertandingan(data: DataRuang): Promise<void> {
+    if (!data.idPertandingan) {
+      data.idPertandingan = crypto.randomUUID();
+    }
+
+    // Simpan ID pada ruang agar pengiriman ulang tidak membuat catatan ganda.
+    await this.ctx.storage.put("ruang", data);
+
+    const putih = data.pemain.find((p) => p.warna === "white");
+    const hitam = data.pemain.find((p) => p.warna === "black");
+    const pemainMenang = data.pemenang
+      ? data.pemain.find((p) => p.warna === data.pemenang)
+      : undefined;
+
+    const catatan = {
+      id: data.idPertandingan,
+      kode: data.kode,
+      putih: putih?.nama ?? "Tidak diketahui",
+      hitam: hitam?.nama ?? "Tidak diketahui",
+      pemenang: data.pemenang ?? null,
+      namaPemenang: pemainMenang?.nama ?? null,
+      alasanSelesai: data.alasanSelesai ?? "seri",
+      selesaiPada: Date.now()
+    };
+
+    const namespace = (this.ctx.exports as unknown as { ChessRoom: unknown }).ChessRoom as NamespaceRoom;
+    const penyimpanan = namespace.get(
+      namespace.idFromName("__owner_match_history__")
+    );
+
+    const response = await penyimpanan.fetch(
+      new Request("https://room.internal/match-history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(catatan)
+      })
+    );
+
+    if (!response.ok) {
+      throw new Error("Server menolak penyimpanan riwayat pertandingan.");
+    }
+  }
+
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     const data = await this.ctx.storage.get<DataRuang>("ruang");
+
+    if (url.pathname === "/match-history") {
+      type CatatanPertandingan = {
+        id: string;
+        kode: string;
+        putih: string;
+        hitam: string;
+        pemenang: Warna | null;
+        namaPemenang: string | null;
+        alasanSelesai: "skakmat" | "seri" | "waktu";
+        selesaiPada: number;
+      };
+
+      if (request.method === "GET") {
+        const riwayat =
+          await this.ctx.storage.get<CatatanPertandingan[]>(
+            "riwayat-pertandingan"
+          ) ?? [];
+
+        return Response.json({ ok: true, riwayat });
+      }
+
+      if (request.method === "POST") {
+        const catatan =
+          await request.json() as CatatanPertandingan;
+
+        if (
+          !catatan.id ||
+          !catatan.kode ||
+          !catatan.putih ||
+          !catatan.hitam
+        ) {
+          return Response.json(
+            { ok: false, error: "Data pertandingan tidak lengkap." },
+            { status: 400 }
+          );
+        }
+
+        const riwayat =
+          await this.ctx.storage.get<CatatanPertandingan[]>(
+            "riwayat-pertandingan"
+          ) ?? [];
+
+        if (!riwayat.some((item) => item.id === catatan.id)) {
+          riwayat.unshift(catatan);
+          await this.ctx.storage.put("riwayat-pertandingan", riwayat);
+        }
+
+        return Response.json({ ok: true });
+      }
+    }
 
     if (
       url.pathname === "/owner-settings" &&
@@ -522,6 +617,12 @@ export class ChessRoom extends DurableObject {
     await this.ctx.storage.put("ruang", data);
     await this.ctx.storage.deleteAlarm();
 
+    try {
+      await this.simpanHasilPertandingan(data);
+    } catch (error) {
+      console.error("Gagal menyimpan hasil pertandingan:", error);
+    }
+
     const pembaruan = {
       type: "state",
       ruang: dataPublik(data)
@@ -606,6 +707,12 @@ export class ChessRoom extends DurableObject {
       await this.ctx.storage.put("ruang", data);
       await this.ctx.storage.deleteAlarm();
 
+      try {
+        await this.simpanHasilPertandingan(data);
+      } catch (error) {
+        console.error("Gagal menyimpan hasil pertandingan:", error);
+      }
+
       const pembaruan = { type: "state", ruang: dataPublik(data) };
       for (const koneksi of this.ctx.getWebSockets()) {
         kirim(koneksi, pembaruan);
@@ -651,6 +758,14 @@ export class ChessRoom extends DurableObject {
       }
 
       await this.ctx.storage.put("ruang", data);
+
+      if (data.status === "finished") {
+        try {
+          await this.simpanHasilPertandingan(data);
+        } catch (error) {
+          console.error("Gagal menyimpan hasil pertandingan:", error);
+        }
+      }
 
       const pembaruan = {
         type: "state",
@@ -771,10 +886,35 @@ export default {
     }
 
     if (
+      url.pathname === "/api/owner/matches" &&
+      request.method === "GET"
+    ) {
+      if (
+        !env.OWNER_SESSION_SECRET ||
+        !(await sesiPemilikSah(request, env.OWNER_SESSION_SECRET))
+      ) {
+        return Response.json(
+          { ok: false, error: "Sesi pemilik tidak sah atau sudah berakhir." },
+          { status: 401 }
+        );
+      }
+
+      const namespace = ctx.exports.ChessRoom as NamespaceRoom;
+      const penyimpanan = namespace.get(
+        namespace.idFromName("__owner_match_history__")
+      );
+
+      return penyimpanan.fetch("https://room.internal/match-history");
+    }
+
+    if (
       url.pathname === "/api/owner/settings/room-creation" &&
       (request.method === "GET" || request.method === "POST")
     ) {
-      if (!sesiPemilikSah(request, env.OWNER_SESSION_SECRET)) {
+      if (
+        !env.OWNER_SESSION_SECRET ||
+        !(await sesiPemilikSah(request, env.OWNER_SESSION_SECRET))
+      ) {
         return Response.json(
           { ok: false, error: "Sesi pemilik tidak sah atau sudah berakhir." },
           { status: 401 }
